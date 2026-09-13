@@ -19,7 +19,7 @@ GMAIL_APP_PASSWORD=你的 Gmail 应用专用密码
    - 粘贴 `supabase/functions/send-expiry-reminders/index.ts` 的内容；
    - 部署时将 JWT verification 关闭。函数自身只接受 Supabase secret key 调用。
 3. 在 Project Settings > API 中复制 **secret key**；不要使用 publishable/anon key。
-4. 打开 `setup_expiry_reminder_cron.sql`，替换占位值后，在 SQL Editor 运行。
+4. 打开 `setup_expiry_reminder_cron.sql`，将 `cron_secret_value` 的占位值替换为 secret key 后，在 SQL Editor 运行。
 5. 在 Dashboard > Integrations > Cron 中确认任务 `send-expiry-reminders` 已创建，并在 Job Run History 中查看运行记录。
 
 ## 验证
