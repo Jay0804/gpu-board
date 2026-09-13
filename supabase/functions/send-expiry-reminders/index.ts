@@ -1,5 +1,5 @@
-import { withSupabase } from '@supabase/server'
-import nodemailer from 'nodemailer'
+import { withSupabase } from 'npm:@supabase/server@^1'
+import nodemailer from 'npm:nodemailer@^9'
 
 type DueReservation = {
   id: number
