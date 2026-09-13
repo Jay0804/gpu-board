@@ -1,4 +1,4 @@
 .env
 .env.*
 supabase/functions/.env
-
+supabase/.temp/
