@@ -51,8 +51,9 @@ export default {
       return Response.json({ error: '缺少 Gmail 发件凭据。' }, { status: 500 })
     }
 
+    const admin = ctx.supabaseAdmin as any
     const now = new Date().toISOString()
-    const { data, error } = await ctx.supabaseAdmin
+    const { data, error } = await admin
       .from('reservations')
       .select('id, user_id, start_time, end_time, note, gpus(label)')
       .lte('end_time', now)
@@ -82,12 +83,12 @@ export default {
 
     for (const rows of groups.values()) {
       const ids = rows.map((row) => row.id)
-      const { data: userResult, error: userError } = await ctx.supabaseAdmin.auth.admin.getUserById(rows[0].user_id)
+      const { data: userResult, error: userError } = await admin.auth.admin.getUserById(rows[0].user_id)
       const recipient = userResult?.user?.email
 
       if (userError || !recipient) {
         const message = userError?.message ?? '未找到预约用户的邮箱。'
-        await ctx.supabaseAdmin.from('reservations')
+        await admin.from('reservations')
           .update({ end_reminder_error: message })
           .in('id', ids)
         result.skipped += 1
@@ -126,7 +127,7 @@ export default {
           text,
           html,
         })
-        const { error: updateError } = await ctx.supabaseAdmin.from('reservations')
+        const { error: updateError } = await admin.from('reservations')
           .update({ end_reminded_at: new Date().toISOString(), end_reminder_error: null })
           .in('id', ids)
         if (updateError) throw updateError
@@ -134,7 +135,7 @@ export default {
       } catch (sendError) {
         const message = sendError instanceof Error ? sendError.message : String(sendError)
         console.error(`发送到 ${recipient} 失败：`, sendError)
-        await ctx.supabaseAdmin.from('reservations')
+        await admin.from('reservations')
           .update({ end_reminder_error: message.slice(0, 500) })
           .in('id', ids)
         result.failed += 1
