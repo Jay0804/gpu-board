@@ -1,0 +1,5 @@
+project_id = "grbyidfrealvpffohybu"
+
+[functions.send-expiry-reminders]
+verify_jwt = false
+
