@@ -87,6 +87,11 @@ body{background:linear-gradient(135deg,#f5f7f4 0%,#eaf0ee 52%,#e3ece9 100%);font
 .auth-box .oauth-btn{width:100%;padding:10px;display:flex;align-items:center;justify-content:center;gap:8px;font-weight:600}
 .auth-box .google-btn{margin-top:10px;background:#fff;color:#25304a;border-color:#ccd6e5}
 .auth-box .google-btn:hover{background:#f7f9fd;border-color:#b8c7dc}
+.server-admin-list{display:grid;gap:8px;margin-bottom:18px}
+.server-admin-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:10px;border:1px solid var(--border);border-radius:8px}
+.server-admin-row small{display:block;color:var(--muted)}
+.server-admin-actions{display:flex;gap:6px}
+.server-admin-form{border-top:1px solid var(--border);padding-top:14px}
 .oauth-btn svg{flex:0 0 auto}</style></head>
 <body>
 
@@ -252,12 +257,23 @@ function render(){
   renderMain();
 }
 
+function canManageServers(){
+  const user = state.user;
+  return Boolean(user?.email_confirmed_at && user.email?.toLowerCase() === 'hpy24@mails.tsinghua.edu.cn');
+}
+
+function serverAcceptsBookings(gpu){
+  const server = state.servers.find(s => s.id === gpu.server_id);
+  return Boolean(server && server.is_active !== false);
+}
+
 function renderTop(){
   const el = document.getElementById('topRight');
   if(!state.authReady){ el.innerHTML = ''; return; }
   if (state.user) {
     el.innerHTML = `
-      <span class="muted">${state.profile?.display_name || state.user.email}</span>
+      <span class="muted">${esc(state.profile?.display_name || state.user.email)}</span>
+      ${canManageServers() ? '<button class="btn btn-sm" onclick="openServerAdmin()">服务器管理</button>' : ''}
       <button class="btn btn-sm" onclick="openProfileModal()">改名</button>
       <button class="btn btn-sm" onclick="signOut()">退出</button>
     `;
@@ -310,11 +326,11 @@ function profilePromptHtml(){
 
 // ---- 看板主体 ----
 function boardHtml(){
-  if(!state.gpus.length)return `<div class="empty">尚未配置 GPU 资源。请先在 Supabase 中运行 schema.sql。</div>`;
+  if(!state.gpus.length)return `<div class="empty">暂无 GPU 资源。${canManageServers() ? '可在「服务器管理」中添加服务器。' : ''}</div>`;
   const view=getViewWindow(),now=new Date();
-  const active=state.gpus.filter(g=>state.reservations.some(r=>String(r.gpu_id)===String(g.id)&&new Date(r.start_time)<=now&&new Date(r.end_time)>now)).length;
+  const unavailable=state.gpus.filter(g=>!serverAcceptsBookings(g) || state.reservations.some(r=>String(r.gpu_id)===String(g.id)&&new Date(r.start_time)<=now&&new Date(r.end_time)>now)).length;
   let booked=0;state.reservations.filter(r=>new Date(r.end_time)>view.start&&new Date(r.start_time)<view.end).forEach(r=>booked+=(Math.min(new Date(r.end_time),view.end)-Math.max(new Date(r.start_time),view.start))/36e5);
-  return `<div class="app-shell"><div class="dashboard-head"><div><div class="eyebrow"><span>COMPUTE RESOURCE OPERATIONS</span><em>·</em> RCSCT</div><h2>GPU 资源协调平台</h2></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" onclick="manualRefresh()">↻ 刷新</button><button class="btn" onclick="openManageModal()">管理我的预约</button><button class="btn btn-primary" onclick="openReserveModal()">＋ 新建预约</button></div></div><div class="metrics"><div class="metric"><span>▦ 资源总数</span><b>${state.gpus.length}</b><small>${state.servers.length} 台服务器</small></div><div class="metric"><span>● 此刻可用</span><b>${state.gpus.length-active}</b><small>当前没有进行中的预约</small></div></div><div class="board-panel ${state.dateHeaderLocked?'date-header-locked':''}"><div class="toolbar"><div class="view-switcher">${[['day','日'],['week','周'],['month','月'],['year','年']].map(([m,l])=>`<button class="btn btn-sm ${state.viewMode===m?'active':''}" onclick="setViewMode('${m}')">${l}</button>`).join('')}</div><button class="btn btn-sm" onclick="shiftView(-1)">← 上一${viewUnit()}</button><span class="view-range">${view.title}</span><button class="btn btn-sm" onclick="shiftView(0)">今天</button><button class="btn btn-sm" onclick="shiftView(1)">下一${viewUnit()} →</button><button class="btn btn-sm date-lock-btn ${state.dateHeaderLocked?'is-locked':''}" onclick="toggleDateHeaderLock()">${state.dateHeaderLocked?'🔒 日期锁定':'🔓 日期未锁定'}</button><span style="flex:1"></span><span class="muted">点击色块查看或编辑预约</span></div><div class="gantt-wrap" id="timelineGantt">${ganttHtml()}</div>${timelineNavigatorHtml()}</div></div>`;
+return `<div class="app-shell"><div class="dashboard-head"><div><div class="eyebrow"><span>COMPUTE RESOURCE OPERATIONS</span><em>·</em> RCSCT</div><h2>GPU 资源协调平台</h2></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" onclick="manualRefresh()">↻ 刷新</button><button class="btn" onclick="openManageModal()">管理我的预约</button><button class="btn btn-primary" onclick="openReserveModal()">＋ 新建预约</button></div></div><div class="metrics"><div class="metric"><span>▦ 资源总数</span><b>${state.gpus.length}</b><small>${state.servers.length} 台服务器</small></div><div class="metric"><span>● 此刻可用</span><b>${state.gpus.length-unavailable}</b><small>已启用且空闲的 GPU</small></div></div><div class="board-panel ${state.dateHeaderLocked?'date-header-locked':''}"><div class="toolbar"><div class="view-switcher">${[['day','日'],['week','周'],['month','月'],['year','年']].map(([m,l])=>`<button class="btn btn-sm ${state.viewMode===m?'active':''}" onclick="setViewMode('${m}')">${l}</button>`).join('')}</div><button class="btn btn-sm" onclick="shiftView(-1)">← 上一${viewUnit()}</button><span class="view-range">${view.title}</span><button class="btn btn-sm" onclick="shiftView(0)">今天</button><button class="btn btn-sm" onclick="shiftView(1)">下一${viewUnit()} →</button><button class="btn btn-sm date-lock-btn ${state.dateHeaderLocked?'is-locked':''}" onclick="toggleDateHeaderLock()">${state.dateHeaderLocked?'🔒 日期锁定':'🔓 日期未锁定'}</button><span style="flex:1"></span><span class="muted">点击色块查看或编辑预约</span></div><div class="gantt-wrap" id="timelineGantt">${ganttHtml()}</div>${timelineNavigatorHtml()}</div></div>`;
 }
 function timelineNavigatorHtml(){
   const config={day:{unit:'小时',limit:48},week:{unit:'天',limit:21},month:{unit:'天',limit:60},year:{unit:'月',limit:18}}[state.viewMode];
@@ -339,7 +355,7 @@ function ganttHtml(){
   const totalMs = windowEnd - windowStart;
 
   state.gpus.forEach(gpu => {
-    html += `<div class="gantt-row"><div class="gantt-label">${gpu.label}</div><div class="gantt-track" style="--grid-cols:${cells.length}" onclick="void(0)">`;
+    html += `<div class="gantt-row"><div class="gantt-label">${esc(gpu.label)}${serverAcceptsBookings(gpu) ? '' : '（已停用）'}</div><div class="gantt-track" style="--grid-cols:${cells.length}" onclick="void(0)">`;
     // 这块 GPU 上的预约
     state.reservations
       // 必须将 API 返回的 ISO 文本转为 Date；直接和 Date 比较会得到 NaN，导致预约全部消失。
@@ -481,13 +497,15 @@ function openReserveModal(resvId){
   const mine = editing && state.user && editing.user_id === state.user.id;
   const defStart = new Date(); defStart.setMinutes(0,0,0); defStart.setHours(defStart.getHours()+1);
   const defEnd = new Date(defStart); defEnd.setHours(defEnd.getHours()+12);
-  const selectedIds = editing ? [String(editing.gpu_id)] : [String(state.gpus[0]?.id || '')];
+  const choices = state.gpus.filter(g=>serverAcceptsBookings(g) || (editing && g.id === editing.gpu_id));
+  if(!editing && !choices.length){ alert('当前没有启用的 GPU 可预约。'); return; }
+  const selectedIds = [String(editing ? editing.gpu_id : choices[0].id)];
   const gpuDisabled = editing && !mine ? 'disabled' : '';
   const gpuField = editing
-    ? `<select id="rGpu" ${gpuDisabled}>${state.gpus.map(g =>
-        `<option value="${g.id}" ${String(editing.gpu_id)===String(g.id)?'selected':''}>${esc(g.label)}</option>`
+    ? `<select id="rGpu" ${gpuDisabled}>${choices.map(g =>
+        `<option value="${g.id}" ${String(editing.gpu_id)===String(g.id)?'selected':''}>${esc(g.label)}${serverAcceptsBookings(g) ? '' : '（已停用）'}</option>`
       ).join('')}</select>`
-    : `<div class="gpu-picker">${state.gpus.map(g =>
+    : `<div class="gpu-picker">${choices.map(g =>
         `<label class="gpu-option"><input type="checkbox" name="rGpu" value="${g.id}" ${selectedIds.includes(String(g.id))?'checked':''} onchange="updateGpuSelectionCount()"><span>${esc(g.label)}</span></label>`
       ).join('')}</div><div class="gpu-count" id="gpuCount">已选 ${selectedIds.filter(Boolean).length} 张卡</div><div class="gpu-selected-names" id="gpuSelectedNames"></div>`;
 
@@ -566,7 +584,7 @@ async function checkConflict(){
     box.innerHTML = '<div class="warn-box" style="background:#dcfce7;border-color:#86efac;color:#166534">✅ 无冲突，所选卡片该时段均空闲。</div>';
   } else {
     const gpuName = id => state.gpus.find(g=>String(g.id)===String(id))?.label || 'GPU';
-    const list = overlaps.map(r => `${gpuName(r.gpu_id)} · ${r.display_name}: ${fmtTime(r.start_time)} → ${fmtTime(r.end_time)}`).join('<br>');
+    const list = overlaps.map(r => `${esc(gpuName(r.gpu_id))} · ${esc(r.display_name)}: ${fmtTime(r.start_time)} → ${fmtTime(r.end_time)}`).join('<br>');
     box.innerHTML = `<div class="warn-box">⚠️ 发现 ${overlaps.length} 个重叠预约（仍可提交，靠自行协调）：<br>${list}</div>`;
   }
 }
@@ -601,6 +619,74 @@ async function deleteResv(id){
   const { error } = await sb.from('reservations').delete().eq('id', id);
   if(error){ alert('删除失败: '+error.message); return; }
   closeModal(); await loadReservations(); renderMain();
+}
+
+function openServerAdmin(){
+  if(!canManageServers()) return;
+  const rows = state.servers.map(server => {
+    const count = state.gpus.filter(g => g.server_id === server.id).length;
+    const enabled = server.is_active !== false;
+    return `<div class="server-admin-row"><div><strong>${esc(server.name)}</strong>
+      <small>${count} 张 GPU · ${enabled ? '已启用' : '已停用'}</small></div>
+      <div class="server-admin-actions">
+        <button class="btn btn-sm" onclick="manageServer('rename',${server.id})">改名</button>
+        <button class="btn btn-sm" onclick="manageServer('${enabled ? 'disable' : 'enable'}',${server.id})">${enabled ? '停用' : '启用'}</button>
+        <button class="btn btn-sm btn-danger" onclick="manageServer('delete',${server.id})">删除</button>
+      </div></div>`;
+  }).join('');
+  document.getElementById('modalRoot').innerHTML = `<div class="modal-overlay"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="serverTitle">
+    <h2 id="serverTitle">服务器管理</h2><div class="server-admin-list">${rows || '尚未添加服务器'}</div>
+    <form class="server-admin-form" onsubmit="event.preventDefault();manageServer('create')">
+      <div class="field"><label for="serverName">新服务器名称</label><input id="serverName" maxlength="100" required placeholder="如：Server E · H100"></div>
+      <div class="field"><label for="serverCards">GPU 数量</label><input id="serverCards" type="number" min="1" max="256" value="1" required></div>
+      <div class="modal-actions"><button type="button" class="btn" onclick="closeModal()">关闭</button>
+      <button class="btn btn-primary" type="submit">添加服务器</button></div></form></section></div>`;
+}
+
+async function manageServer(action, id){
+  if(!canManageServers()) return;
+  const form = document.querySelector('.server-admin-form');
+  if(!form || form.dataset.busy) return;
+  const server = state.servers.find(s => s.id === id);
+  const params = {p_action:action};
+  if(action === 'create'){
+    params.p_name = document.getElementById('serverName').value.trim();
+    params.p_gpu_count = Number(document.getElementById('serverCards').value);
+  } else {
+    if(!server) return;
+    params.p_server_id = id;
+    if(action === 'rename'){
+      const name = prompt('服务器名称', server.name);
+      if(!name?.trim() || name.trim() === server.name) return;
+      params.p_name = name.trim();
+    }
+    if(action === 'disable' && !confirm(`停用「${server.name}」？已有预约会保留，停用期间无法新建或延长预约。`)) return;
+    if(action === 'delete'){
+      const gpuIds = new Set(state.gpus.filter(g => g.server_id === id).map(g => g.id));
+      params.p_expected_reservations = state.reservations.filter(r => gpuIds.has(r.gpu_id)).length;
+      params.p_name = server.name;
+      if(!confirm(`永久删除「${server.name}」及其 ${gpuIds.size} 张 GPU、${params.p_expected_reservations} 条预约？此操作无法撤销。`)) return;
+    }
+  }
+  form.dataset.busy = 'true';
+  const buttons = document.querySelectorAll('#modalRoot button');
+  buttons.forEach(b => b.disabled = true);
+  let saved = false;
+  try {
+    const {error} = await sb.rpc('manage_gpu_server', params);
+    if(error) throw error;
+    saved = true;
+    await Promise.all([loadConfig(), loadReservations()]);
+    render();
+    if(form.isConnected) openServerAdmin();
+  } catch(err){
+    if(saved) closeModal();
+    const message = err.code === 'PGRST202' ? '请先在 Supabase 运行 migrate_server_admin.sql。' : err.message;
+    alert((saved ? '操作已完成，请刷新看板：' : '操作失败：') + message);
+  } finally {
+    delete form.dataset.busy;
+    buttons.forEach(b => b.disabled = false);
+  }
 }
 
 // ---- 改名弹窗 ----

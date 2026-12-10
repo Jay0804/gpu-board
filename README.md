@@ -82,7 +82,13 @@ const SUPABASE_KEY = 'eyJhbGciOi...你的 anon key...';
 - 别人提交的新预约会自动出现在你的甘特图上（Realtime），无需刷新
 - 老的、已结束的预约色块会灰化
 
-## 加服务器 / 加 GPU（只有项目 owner 做）
+## 看板中的服务器管理
+
+已有项目在 Supabase SQL Editor 执行 `migrate_server_admin.sql`。新项目先运行 `schema.sql`，再运行此迁移。
+邮箱已验证的 `hpy24@mails.tsinghua.edu.cn` 登录后，点击顶部「服务器管理」即可添加服务器并创建 GPU 卡位，或对现有服务器改名、停用、恢复和删除。
+停用会保留已有预约。删除前会显示受影响的 GPU 和预约数量，确认后这些记录将一同删除。
+
+## 从项目控制台维护资源
 
 回到 Supabase SQL Editor，跑：
 
