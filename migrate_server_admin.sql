@@ -2,6 +2,7 @@
 begin;
 
 alter table public.servers add column if not exists is_active boolean not null default true;
+alter table public.servers add column if not exists hide_when_disabled boolean not null default false;
 -- Supabase 默认表授权可能包含 TRUNCATE，该权限不受行级策略保护。
 revoke all on public.servers, public.gpus from public, anon, authenticated;
 grant select on public.servers, public.gpus to anon, authenticated;
@@ -47,8 +48,15 @@ begin
 
   select * into strict target from public.servers where id = p_server_id for update;
   case p_action
-    when 'disable', 'enable' then
-      update public.servers set is_active = (p_action = 'enable') where id = target.id;
+    when 'disable', 'disable_hidden', 'enable' then
+      update public.servers
+      set is_active = (p_action = 'enable'), hide_when_disabled = (p_action = 'disable_hidden')
+      where id = target.id;
+    when 'hide_disabled', 'show_disabled' then
+      if target.is_active then
+        raise exception '服务器已启用，请刷新服务器管理';
+      end if;
+      update public.servers set hide_when_disabled = (p_action = 'hide_disabled') where id = target.id;
     when 'rename' then
       update public.servers set name = server_name where id = target.id;
       update public.gpus set label = server_name || ' / GPU-' || slot_index where server_id = target.id;

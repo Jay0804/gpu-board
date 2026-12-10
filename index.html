@@ -91,6 +91,7 @@ body{background:linear-gradient(135deg,#f5f7f4 0%,#eaf0ee 52%,#e3ece9 100%);font
 .server-admin-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:10px;border:1px solid var(--border);border-radius:8px}
 .server-admin-row small{display:block;color:var(--muted)}
 .server-admin-actions{display:flex;gap:6px}
+.server-visibility{display:flex;align-items:center;gap:8px;flex-basis:100%;font-size:12px;color:var(--text);cursor:pointer}
 .server-admin-form{border-top:1px solid var(--border);padding-top:14px}
 .oauth-btn svg{flex:0 0 auto}</style></head>
 <body>
@@ -354,7 +355,10 @@ function ganttHtml(){
 
   const totalMs = windowEnd - windowStart;
 
-  state.gpus.forEach(gpu => {
+  const hiddenServers = new Set(state.servers.filter(s => s.is_active === false && s.hide_when_disabled).map(s => s.id));
+  const visibleGpus = state.gpus.filter(gpu => !hiddenServers.has(gpu.server_id));
+  if(!visibleGpus.length) html += '<div class="empty">当前没有可显示的 GPU。</div>';
+  visibleGpus.forEach(gpu => {
     html += `<div class="gantt-row"><div class="gantt-label">${esc(gpu.label)}${serverAcceptsBookings(gpu) ? '' : '（已停用）'}</div><div class="gantt-track" style="--grid-cols:${cells.length}" onclick="void(0)">`;
     // 这块 GPU 上的预约
     state.reservations
@@ -632,7 +636,11 @@ function openServerAdmin(){
         <button class="btn btn-sm" onclick="manageServer('rename',${server.id})">改名</button>
         <button class="btn btn-sm" onclick="manageServer('${enabled ? 'disable' : 'enable'}',${server.id})">${enabled ? '停用' : '启用'}</button>
         <button class="btn btn-sm btn-danger" onclick="manageServer('delete',${server.id})">删除</button>
-      </div></div>`;
+      </div>
+      <label class="server-visibility"><input type="checkbox" id="hideServer-${server.id}"
+        ${server.hide_when_disabled ? 'checked' : ''}
+        ${enabled ? '' : `onchange="manageServer(this.checked ? 'hide_disabled' : 'show_disabled',${server.id})"`}>
+        停用时在预约表格中隐藏</label></div>`;
   }).join('');
   document.getElementById('modalRoot').innerHTML = `<div class="modal-overlay"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="serverTitle">
     <h2 id="serverTitle">服务器管理</h2><div class="server-admin-list">${rows || '尚未添加服务器'}</div>
@@ -660,7 +668,11 @@ async function manageServer(action, id){
       if(!name?.trim() || name.trim() === server.name) return;
       params.p_name = name.trim();
     }
-    if(action === 'disable' && !confirm(`停用「${server.name}」？已有预约会保留，停用期间无法新建或延长预约。`)) return;
+    if(action === 'disable'){
+      const hide = document.getElementById('hideServer-' + id).checked;
+      if(!confirm(`停用「${server.name}」？所有成员的预约表格将${hide ? '隐藏' : '继续显示'}该服务器。已有预约会保留。`)) return;
+      params.p_action = hide ? 'disable_hidden' : 'disable';
+    }
     if(action === 'delete'){
       const gpuIds = new Set(state.gpus.filter(g => g.server_id === id).map(g => g.id));
       params.p_expected_reservations = state.reservations.filter(r => gpuIds.has(r.gpu_id)).length;
@@ -669,8 +681,8 @@ async function manageServer(action, id){
     }
   }
   form.dataset.busy = 'true';
-  const buttons = document.querySelectorAll('#modalRoot button');
-  buttons.forEach(b => b.disabled = true);
+  const controls = document.querySelectorAll('#modalRoot button, #modalRoot .server-visibility input');
+  controls.forEach(control => control.disabled = true);
   let saved = false;
   try {
     const {error} = await sb.rpc('manage_gpu_server', params);
@@ -680,12 +692,15 @@ async function manageServer(action, id){
     render();
     if(form.isConnected) openServerAdmin();
   } catch(err){
+    if(!saved && (action === 'hide_disabled' || action === 'show_disabled')){
+      document.getElementById('hideServer-' + id).checked = Boolean(server.hide_when_disabled);
+    }
     if(saved) closeModal();
     const message = err.code === 'PGRST202' ? '请先在 Supabase 运行 migrate_server_admin.sql。' : err.message;
     alert((saved ? '操作已完成，请刷新看板：' : '操作失败：') + message);
   } finally {
     delete form.dataset.busy;
-    buttons.forEach(b => b.disabled = false);
+    controls.forEach(control => control.disabled = false);
   }
 }
 
