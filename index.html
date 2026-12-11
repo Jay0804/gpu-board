@@ -595,25 +595,34 @@ sb.auth.onAuthStateChange((event, session) => {
 function openReserveModal(resvId){
   const editing = resvId ? state.reservations.find(r => r.id === resvId) : null;
   const mine = editing && state.user && editing.user_id === state.user.id;
+  const server = editing ? null : selectedServer();
+  if(!editing && (!server || server.is_active === false)){
+    alert('请选择一台已启用的服务器再新建预约。');
+    return;
+  }
+  const choices = editing
+    ? state.gpus.filter(gpu => serverAcceptsBookings(gpu) || gpu.id === editing.gpu_id)
+    : state.gpus.filter(gpu => gpu.server_id === server.id);
+  if(!editing && !choices.length){
+    alert('这台服务器暂无可预约的 GPU，请选择其他服务器。');
+    return;
+  }
   const defStart = new Date(); defStart.setMinutes(0,0,0); defStart.setHours(defStart.getHours()+1);
   const defEnd = new Date(defStart); defEnd.setHours(defEnd.getHours()+12);
-  const choices = state.gpus.filter(g=>serverAcceptsBookings(g) || (editing && g.id === editing.gpu_id));
-  if(!editing && !choices.length){ alert('当前没有启用的 GPU 可预约。'); return; }
-  const preferredGpu = choices.find(gpu => gpu.server_id === selectedServer()?.id);
-  const selectedIds = [String(editing ? editing.gpu_id : (preferredGpu || choices[0]).id)];
+  const defaultGpuId = editing ? editing.gpu_id : choices[0].id;
   const gpuDisabled = editing && !mine ? 'disabled' : '';
   const gpuField = editing
     ? `<select id="rGpu" ${gpuDisabled}>${choices.map(g =>
         `<option value="${g.id}" ${String(editing.gpu_id)===String(g.id)?'selected':''}>${esc(g.label)}${serverAcceptsBookings(g) ? '' : '（已停用）'}</option>`
       ).join('')}</select>`
     : `<div class="gpu-picker">${choices.map(g =>
-        `<label class="gpu-option"><input type="checkbox" name="rGpu" value="${g.id}" ${selectedIds.includes(String(g.id))?'checked':''} onchange="updateGpuSelectionCount()"><span>${esc(g.label)}</span></label>`
-      ).join('')}</div><div class="gpu-count" id="gpuCount">已选 ${selectedIds.filter(Boolean).length} 张卡</div><div class="gpu-selected-names" id="gpuSelectedNames"></div>`;
+        `<label class="gpu-option"><input type="checkbox" name="rGpu" value="${g.id}" ${g.id === defaultGpuId ? 'checked' : ''} onchange="updateGpuSelectionCount()"><span>${esc(g.label)}</span></label>`
+      ).join('')}</div><div class="gpu-count" id="gpuCount"></div><div class="gpu-selected-names" id="gpuSelectedNames"></div>`;
 
   document.getElementById('modalRoot').innerHTML = `
     <div class="modal-overlay" onclick="if(event.target===this)closeModal()">
       <div class="modal">
-        <h2>${editing ? (mine?'编辑预约':'预约详情') : '新建预约'}</h2>
+        <h2>${editing ? (mine?'编辑预约':'预约详情') : `新建预约 · ${esc(server.name)}`}</h2>
         ${editing ? `<div class="muted" style="margin-bottom:12px">预约人：${esc(editing.display_name)}</div>` : ''}
         <input id="resvId" type="hidden" value="${editing?editing.id:''}">
         <div class="field">
