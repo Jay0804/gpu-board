@@ -109,14 +109,23 @@ body{background:linear-gradient(135deg,#f5f7f4 0%,#eaf0ee 52%,#e3ece9 100%);font
 @media(max-width:820px){.server-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .server-overview-note{display:block;margin-top:8px;font-size:11px;color:var(--muted)}
 .access-dialog .field input[type="search"]{margin-top:4px}
+.access-dialog{max-width:760px}
 .access-search{display:flex;align-items:end;gap:8px}
 .access-search .field{flex:1;margin-bottom:0}
-.access-results{display:grid;gap:8px;margin-top:14px}
-.access-member{display:grid;gap:10px;border:1px solid var(--border);border-radius:8px;padding:12px}
-.access-member small{display:block;overflow-wrap:anywhere}
+.access-summary{margin-top:14px}
+.access-results{display:grid;gap:6px;margin-top:8px}
+.access-member{display:grid;gap:10px;border:1px solid var(--border);border-radius:8px;padding:12px;overflow-wrap:anywhere}
+.access-member-heading{display:grid;grid-template-columns:minmax(130px,1fr) minmax(0,2fr) auto;align-items:start;gap:8px}
+.access-member-heading small{display:block}
+.access-tags{display:flex;gap:5px;flex-wrap:wrap}
+.access-tag{padding:2px 7px;border-radius:6px;background:#e6f1ee;color:#134d48;font-size:12px}
+.access-tag.unassigned{background:#fff2df;color:#78491c}
+.access-editor{grid-column:1/-1;border-top:1px solid var(--border);padding-top:8px}
+.access-editor summary{cursor:pointer;color:var(--primary);font-size:12px;font-weight:700}
 .access-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:7px}
 .access-options label{display:flex;align-items:center;gap:8px;padding:6px;font-size:13px}
-.access-member .btn{justify-self:end}
+.access-editor-footer,.access-pagination{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px}
+@media(max-width:540px){.access-member-heading{grid-template-columns:1fr}}
 .oauth-btn svg{flex:0 0 auto}</style></head>
 <body>
 
@@ -793,47 +802,94 @@ function openAccessAdmin(){
       <h2 id="accessTitle">预约权限</h2>
       <form class="access-search" onsubmit="event.preventDefault(); searchAccessMembers(this)">
         <div class="field"><label for="accessName">看板姓名</label>
-          <input id="accessName" type="search" required maxlength="100" placeholder="输入已注册成员的姓名"></div>
-        <button type="submit" class="btn btn-primary">搜索</button>
+          <input id="accessName" type="search" maxlength="100" placeholder="留空可查看全部成员"></div>
+        <button type="submit" class="btn btn-primary">筛选</button>
+        <button type="button" class="btn" onclick="this.form.reset(); searchAccessMembers(this.form)">全部</button>
       </form>
-      <div class="access-results" aria-live="polite"></div>
+      <p class="muted access-summary" role="status"></p>
+      <div class="access-results"></div>
+      <div class="access-pagination"></div>
       <div class="modal-actions"><button class="btn" onclick="closeModal()">关闭</button></div>
     </section></div>`;
-  document.getElementById('accessName').focus();
+  searchAccessMembers(document.querySelector('.access-search'));
 }
 
-async function searchAccessMembers(form){
-  if(!canManageServers()) return;
-  const query = form.querySelector('#accessName').value.trim();
-  if(!query) return;
-  const results = form.parentElement.querySelector('.access-results');
-  const button = form.querySelector('button');
-  button.disabled = true;
-  results.textContent = '正在搜索…';
+async function searchAccessMembers(form, offset = null){
+  if(!canManageServers() || form.dataset.loading) return;
+  const query = offset === null ? form.querySelector('#accessName').value.trim() : form.dataset.appliedQuery;
+  const pageOffset = offset ?? 0;
+  const dialog = form.parentElement;
+  const results = dialog.querySelector('.access-results');
+  const summary = dialog.querySelector('.access-summary');
+  const pagination = dialog.querySelector('.access-pagination');
+  const controls = [...form.elements];
+  form.dataset.loading = 'true';
+  controls.forEach(control => control.disabled = true);
+  summary.textContent = '正在读取成员权限…';
+  results.replaceChildren();
+  pagination.replaceChildren();
   try{
-    const {data, error} = await sb.rpc('search_gpu_board_members', {p_name:query});
+    const {data, error} = await sb.rpc('list_gpu_board_member_access', {p_name:query, p_offset:pageOffset});
+    if(error?.code === 'PGRST202'){
+      summary.textContent = '成员总览待启用。请先在 Supabase 运行 migrate_server_access_overview.sql。';
+      if(query){
+        const legacy = await sb.rpc('search_gpu_board_members', {p_name:query});
+        if(legacy.error) throw legacy.error;
+        if(results.isConnected && canManageServers()){
+          results.innerHTML = legacy.data.map(accessMemberHtml).join('');
+          if(!legacy.data.length) results.textContent = '没有符合条件的成员。';
+        }
+      }
+      return;
+    }
     if(error) throw error;
     if(!results.isConnected || !canManageServers()) return;
-    results.innerHTML = data.map(member => accessMemberHtml(member)).join('');
-    if(!data.length) results.textContent = '未找到匹配姓名。请让成员先登录看板并填写姓名。';
+    form.dataset.appliedQuery = query;
+    results.innerHTML = data.members.map(accessMemberHtml).join('');
+    const total = Number(data.total);
+    const end = pageOffset + data.members.length;
+    summary.textContent = data.members.length ? `共 ${total} 位成员 · 显示第 ${pageOffset + 1}–${end} 位` : '没有符合条件的成员。';
+    if(pageOffset || end < total){
+      pagination.innerHTML = `<button type="button" class="btn btn-sm" ${pageOffset ? '' : 'disabled'}
+        onclick="searchAccessMembers(this.closest('.access-dialog').querySelector('.access-search'), ${Math.max(0, pageOffset - 25)})">上一页</button>
+        <button type="button" class="btn btn-sm" ${end < total && data.members.length ? '' : 'disabled'}
+        onclick="searchAccessMembers(this.closest('.access-dialog').querySelector('.access-search'), ${pageOffset + 25})">下一页</button>`;
+    }
   } catch(err){
-    results.textContent = err.code === 'PGRST202' ? '请先在 Supabase 运行 migrate_server_access.sql。' : '搜索失败：' + err.message;
+    summary.textContent = err.code === 'PGRST202' ? '请先在 Supabase 运行 migrate_server_access.sql，再运行 migrate_server_access_overview.sql。' : '读取失败：' + err.message;
   } finally {
-    button.disabled = false;
+    delete form.dataset.loading;
+    controls.forEach(control => control.disabled = false);
   }
 }
 
+function accessTagsHtml(serverIds, isAdmin = false){
+  if(isAdmin) return '<span class="access-tag">全部服务器</span>';
+  const serverNames = new Map(state.servers.map(server => [String(server.id), server]));
+  return serverIds.map(id => {
+    const server = serverNames.get(String(id));
+    const name = server ? server.name + (server.is_active === false ? '（停用）' : '') : '服务器 ' + id;
+    return `<span class="access-tag">${esc(name)}</span>`;
+  }).join('') || '<span class="access-tag unassigned">未授权</span>';
+}
+
 function accessMemberHtml(member){
-  const locked = member.email?.toLowerCase() === state.user.email.toLowerCase() && member.user_id === state.user.id;
+  const locked = member.user_id === state.user.id;
   const selected = new Set((member.server_ids || []).map(String));
   return `<form class="access-member" data-user-id="${esc(member.user_id)}" onsubmit="event.preventDefault(); saveAccessMember(this)">
-    <div><strong>${esc(member.display_name)}</strong><small class="muted">${esc(member.email || member.user_id)}</small></div>
-    ${locked ? '<small>管理员拥有全部服务器权限。</small>' : `
+    <div class="access-member-heading">
+      <div><strong>${esc(member.display_name)}</strong><small class="muted">${esc(member.email || member.user_id)}</small></div>
+      <div class="access-tags">${accessTagsHtml([...selected], locked)}</div>
+      ${locked ? '<small class="muted">管理员</small>' : ''}
+    </div>
+    ${locked ? '' : `<details class="access-editor">
+      <summary>修改权限</summary>
       <div class="access-options">${state.servers.map(server =>
         `<label><input type="checkbox" name="serverAccess" value="${esc(server.id)}" ${selected.has(String(server.id)) ? 'checked' : ''}>
           ${esc(server.name)}${server.is_active === false ? '（停用）' : ''}</label>`).join('') || '暂无服务器'}</div>
-      <small class="access-save-status" role="status">${selected.size ? '已授权 ' + selected.size + ' 台服务器' : '尚无服务器权限'}</small>
-      <button class="btn btn-primary btn-sm" type="submit">保存权限</button>`}
+      <div class="access-editor-footer"><small class="access-save-status" role="status"></small>
+        <button class="btn btn-primary btn-sm" type="submit">保存权限</button></div>
+    </details>`}
   </form>`;
 }
 
@@ -850,6 +906,7 @@ async function saveAccessMember(form){
   try{
     const {error} = await sb.rpc('set_gpu_board_member_servers', {p_user_id:form.dataset.userId, p_server_ids:ids});
     if(error) throw error;
+    form.querySelector('.access-tags').innerHTML = accessTagsHtml(ids);
     status.textContent = ids.length ? '已保存，可访问 ' + ids.length + ' 台服务器。' : '已清除该成员的服务器权限。';
   } catch(err){
     status.textContent = '保存失败：' + err.message;
