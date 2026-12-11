@@ -115,6 +115,12 @@ body{background:linear-gradient(135deg,#f5f7f4 0%,#eaf0ee 52%,#e3ece9 100%);font
 .access-page-header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:18px}
 .access-page .field input[type="search"]{margin-top:4px}
 .access-page .access-search{max-width:560px}
+.access-notice-editor{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:12px;margin-bottom:16px}
+.access-notice-editor summary{cursor:pointer;color:var(--primary);font-weight:700}
+.access-notice-form{display:grid;gap:8px;margin-top:8px}
+.access-notice-form textarea{width:100%;padding:9px;border:1px solid var(--border);border-radius:8px;color:var(--text);font:inherit;resize:vertical}
+.access-notice-form footer{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.access-notice-message{white-space:pre-wrap;overflow-wrap:anywhere}
 .access-search{display:flex;align-items:end;gap:8px}
 .access-search .field{flex:1;margin-bottom:0}
 .access-summary{margin-top:14px}
@@ -188,11 +194,13 @@ function colorFor(userId, savedColor){
 function myColor(){ return state.profile?.color || colorFor(state.user?.id || '')[0]; }
 
 // ---- 状态 ----
+const DEFAULT_ACCESS_NOTICE = '请联系管理员获取看板权限';
 let state = {
   user: null,
   authReady: false,
   dataReady: false,
   hasServerAccess: false,
+  accessNotice: DEFAULT_ACCESS_NOTICE,
   profile: null,
   servers: [],
   gpus: [],          // [{id, server_id, label, server_name}]
@@ -231,10 +239,22 @@ async function refreshData(){
     state.servers = [];
     state.gpus = [];
     state.reservations = [];
-    await loadProfile();
-    return;
+    await withTimeout(loadProfile(), '读取用户资料');
+  } else {
+    await withTimeout(Promise.all([loadConfig(), loadReservations(), loadProfile()]), '加载看板数据');
   }
-  await withTimeout(Promise.all([loadConfig(), loadReservations(), loadProfile()]), '加载看板数据');
+  if(state.user?.id === userId && !state.servers.length && !canManageServers()){
+    // 自定义提示读取失败时仍可使用默认文案。
+    await withTimeout(loadAccessNotice(), '读取无权限提示').catch(() => {});
+  }
+}
+
+async function loadAccessNotice(){
+  const userId = state.user?.id;
+  const {data, error} = await sb.rpc('get_gpu_board_access_notice');
+  if(state.user?.id !== userId) return;
+  if(typeof data === 'string' && data.trim()) state.accessNotice = data;
+  return error;
 }
 function showLoadError(err){
   console.error('初始化失败:', err);
@@ -295,7 +315,7 @@ let pollingBoard = false;
 setInterval(async () => {
   if(document.hidden || !state.user || !state.dataReady || pollingBoard) return;
   pollingBoard = true;
-  const snapshot = () => JSON.stringify([state.hasServerAccess, state.profile, state.servers, state.gpus, state.reservations]);
+  const snapshot = () => JSON.stringify([state.hasServerAccess, state.accessNotice, state.profile, state.servers, state.gpus, state.reservations]);
   const previous = snapshot();
   const userId = state.user.id;
   const previousServers = state.servers.map(s => s.id);
@@ -357,7 +377,7 @@ function renderMain(){
   if (!state.profile) { el.innerHTML = profilePromptHtml(); return; }
   if (!state.hasServerAccess || (!state.servers.length && !canManageServers())){
     el.innerHTML = `<section class="auth-box"><h2>暂无服务器访问权限</h2>
-      <p class="muted">请联系管理员 hpy24@mails.tsinghua.edu.cn 开通权限。</p>
+      <p class="muted access-notice-message">${esc(state.accessNotice)}</p>
       <button type="button" class="btn btn-primary" onclick="manualRefresh()">刷新权限</button></section>`;
     return;
   }
@@ -650,7 +670,7 @@ async function signOut(){
 sb.auth.onAuthStateChange((event, session) => {
   if ((event === 'SIGNED_IN' || event === 'INITIAL_SESSION') && session?.user) {
     if(state.user?.id !== session.user.id){
-      Object.assign(state, {hasServerAccess:false, servers:[], gpus:[], reservations:[], selectedServerId:null});
+      Object.assign(state, {hasServerAccess:false, accessNotice:DEFAULT_ACCESS_NOTICE, servers:[], gpus:[], reservations:[], selectedServerId:null});
       closeModal();
     }
     state.user = session.user; state.profile = null; state.authReady = true; state.dataReady = false; render();
@@ -666,7 +686,7 @@ sb.auth.onAuthStateChange((event, session) => {
   if (event === 'INITIAL_SESSION' && !session?.user) { setTimeout(() => { if(!state.authReady) { state.authReady = true; render(); } }, 600); }
   if (event === 'SIGNED_OUT') {
     Object.assign(state, {user:null, profile:null, authReady:true, dataReady:true,
-      hasServerAccess:false, servers:[], gpus:[], reservations:[], selectedServerId:null});
+      hasServerAccess:false, accessNotice:DEFAULT_ACCESS_NOTICE, servers:[], gpus:[], reservations:[], selectedServerId:null});
     closeModal();
     render();
   }
@@ -826,6 +846,17 @@ function openAccessAdmin(){
         <h2 id="accessTitle">权限管理看板</h2>
         <a class="btn" style="text-decoration:none" href="#">← 返回预约看板</a>
       </header>
+      <details class="access-notice-editor">
+        <summary>编辑无权限提示</summary>
+        <form class="access-notice-form" onsubmit="event.preventDefault(); saveAccessNotice(this)">
+          <label for="accessNoticeText">显示给未获授权成员的文字</label>
+          <textarea id="accessNoticeText" rows="3" required disabled>${esc(state.accessNotice)}</textarea>
+          <footer>
+            <button type="submit" class="btn btn-primary" disabled>保存提示</button>
+            <small class="muted access-notice-status" role="status">正在读取提示…</small>
+          </footer>
+        </form>
+      </details>
       <form class="access-search" onsubmit="event.preventDefault(); searchAccessMembers(this)">
         <div class="field"><label for="accessName">看板姓名</label>
           <input id="accessName" type="search" maxlength="100" placeholder="留空可查看全部成员"></div>
@@ -837,6 +868,48 @@ function openAccessAdmin(){
       <div class="access-pagination"></div>
     </section>`;
   searchAccessMembers(document.querySelector('.access-search'));
+  prepareAccessNoticeEditor(document.querySelector('.access-notice-form'));
+}
+
+async function prepareAccessNoticeEditor(form){
+  const status = form.querySelector('.access-notice-status');
+  try{
+    const error = await withTimeout(loadAccessNotice(), '读取无权限提示');
+    if(error) throw error;
+    if(!form.isConnected || !canManageServers()) return;
+    const field = form.querySelector('textarea');
+    field.value = state.accessNotice;
+    field.disabled = false;
+    form.querySelector('button[type="submit"]').disabled = false;
+    status.textContent = '';
+  } catch(err){
+    status.textContent = err.code === 'PGRST202'
+      ? '请先在 Supabase 运行 migrate_access_notice.sql。'
+      : '读取失败，请重新打开权限管理看板。';
+  }
+}
+
+async function saveAccessNotice(form){
+  if(!canManageServers()) return;
+  const field = form.querySelector('textarea');
+  const button = form.querySelector('button[type="submit"]');
+  const status = form.querySelector('.access-notice-status');
+  if(button.disabled) return;
+  const message = field.value.trim();
+  if(!message){ status.textContent = '提示文字不能为空。'; return; }
+  field.disabled = button.disabled = true;
+  status.textContent = '正在保存…';
+  try{
+    const {error} = await withTimeout(sb.rpc('set_gpu_board_access_notice', {p_message:message}), '保存无权限提示');
+    if(error) throw error;
+    if(!form.isConnected || !canManageServers()) return;
+    state.accessNotice = field.value = message;
+    status.textContent = '提示已保存。';
+  } catch(err){
+    status.textContent = '保存失败：' + err.message;
+  } finally {
+    field.disabled = button.disabled = false;
+  }
 }
 
 async function searchAccessMembers(form, offset = null){
